@@ -18,7 +18,7 @@ public struct ShapeStyle: Equatable, Sendable {
     }
 }
 
-public enum Tool: String, CaseIterable, Sendable {
+public enum Tool: String, Codable, CaseIterable, Sendable {
     case brush, arrow, box, circle, line
 }
 
@@ -33,7 +33,10 @@ public enum AnnotationShape: Equatable, Sendable {
 public struct Annotation: Equatable, Sendable {
     public var shape: AnnotationShape
     public var style: ShapeStyle
-    public init(shape: AnnotationShape, style: ShapeStyle) {
-        self.shape = shape; self.style = style
+    /// Clockwise turn in radians around the centre of the shape's bounds. Used by boxes, circles and brush
+    /// strokes; lines and arrows are rotated by moving their ends.
+    public var rotation: CGFloat
+    public init(shape: AnnotationShape, style: ShapeStyle, rotation: CGFloat = 0) {
+        self.shape = shape; self.style = style; self.rotation = rotation
     }
 }

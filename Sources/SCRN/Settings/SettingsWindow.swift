@@ -15,9 +15,13 @@ enum SettingsWindow {
         }
         let model = SettingsModel(app: app)
         let host = NSHostingController(rootView: SettingsView(model: model))
-        let w = NSWindow(contentViewController: host)
+        host.sizingOptions = [.preferredContentSize] // the window follows the form's height
+        let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 600),
+                         styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "SCRN Settings"
-        w.styleMask = [.titled, .closable]
+        Glass.makeSeeThrough(w)
+        w.contentViewController = host
+        w.setContentSize(host.view.fittingSize)
         w.isReleasedWhenClosed = false
         w.center()
         for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification] {
@@ -185,12 +189,13 @@ struct SettingsView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(.secondary)
-                        Button("Choose…") { model.chooseFolder() }
+                        Button("Choose…") { model.chooseFolder() }.glassButton()
                         Button {
                             model.showFolder()
                         } label: {
                             Image(systemName: "folder")
                         }
+                        .glassButton()
                         .help("Show in Finder")
                     }
                 }
@@ -223,7 +228,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Reset to Defaults") { model.resetShortcuts() }
+                    Button("Reset to Defaults") { model.resetShortcuts() }.glassButton()
                 }
             }
 
@@ -236,8 +241,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
+        .background(GlassBackdrop().ignoresSafeArea())
     }
 }
 
@@ -255,5 +262,6 @@ struct ShortcutRecorder: View {
                 .frame(minWidth: 110)
                 .foregroundStyle(recording ? Color.accentColor : Color.primary)
         }
+        .glassButton()
     }
 }

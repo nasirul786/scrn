@@ -1,18 +1,14 @@
 import AppKit
 import SCRNCore
 
-/// Editor toolbar: tools · stroke colour + swatches · border width · fill · undo/redo · Copy / Save.
+/// The editor's top bar: tools · stroke colour + swatches · border width · fill + opacity.
+/// It reports changes and shows whatever style the editor gives it: the selected annotation's, or the one for the next drawing.
 @MainActor
 final class EditorToolbar: NSView {
     var onToolChange: ((Tool) -> Void)?
-    var onStyleChange: ((ShapeStyle) -> Void)?
-    var onUndo: (() -> Void)?
-    var onRedo: (() -> Void)?
-    var onCopy: (() -> Void)?
-    var onSave: (() -> Void)?
+    var onStyleChange: ((StyleChange) -> Void)?
 
     private(set) var tool: Tool = .arrow
-    private(set) var style = ShapeStyle(stroke: RGBA(r: 1, g: 0.23, b: 0.19), lineWidth: 4, fill: nil)
 
     private static let tools: [(Tool, String, String)] = [
         (.brush, "scribble", "Brush (B)"),
@@ -32,14 +28,15 @@ final class EditorToolbar: NSView {
         ("White", NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)),
     ]
 
-    private let toolControl = NSSegmentedControl()
-    private let strokeWell = NSColorWell(style: .minimal)
+    private(set) var swatchButtons: [SwatchButton] = []
+    private let strokeWell = PointerColorWell(style: .minimal)
     private let widthSlider = NSSlider(value: 4, minValue: 1, maxValue: 20, target: nil, action: nil)
     private let widthLabel = NSTextField(labelWithString: "4")
-    private let fillCheck = NSButton(checkboxWithTitle: "Fill", target: nil, action: nil)
-    private let fillWell = NSColorWell(style: .minimal)
-    private let undoButton = NSButton()
-    private let redoButton = NSButton()
+    private let fillCheck = PointerButton(checkboxWithTitle: "Fill", target: nil, action: nil)
+    private let fillWell = PointerColorWell(style: .minimal)
+    private let opacitySlider = NSSlider(value: 35, minValue: 5, maxValue: 100, target: nil, action: nil)
+    private let opacityLabel = NSTextField(labelWithString: "35%")
+    private(set) lazy var picker = ToolPicker(tools: Self.tools) { [weak self] in self?.select($0) }
 
     init() {
         super.init(frame: .zero)
@@ -49,38 +46,23 @@ final class EditorToolbar: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func build() {
-        wantsLayer = true
-
-        // Tools
-        toolControl.segmentCount = Self.tools.count
-        toolControl.trackingMode = .selectOne
-        for (i, (_, symbol, tip)) in Self.tools.enumerated() {
-            toolControl.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: tip), forSegment: i)
-            toolControl.setToolTip(tip, forSegment: i)
-            toolControl.setWidth(34, forSegment: i)
-        }
-        toolControl.selectedSegment = Self.tools.firstIndex { $0.0 == tool } ?? 1
-        toolControl.target = self
-        toolControl.action = #selector(toolChanged)
-
         // Stroke colour
-        strokeWell.color = NSColor(srgbRed: style.stroke.r, green: style.stroke.g, blue: style.stroke.b, alpha: style.stroke.a)
         strokeWell.toolTip = "Border colour"
         strokeWell.target = self
         strokeWell.action = #selector(strokeColorChanged)
-        let swatchViews: [NSView] = Self.swatches.map { name, color in
+        swatchButtons = Self.swatches.map { name, color in
             let b = SwatchButton(color: color, target: self, action: #selector(swatchTapped(_:)))
             b.toolTip = name
             return b
         }
-        let swatchStack = NSStackView(views: swatchViews)
-        swatchStack.spacing = 4
+        let swatchStack = NSStackView(views: swatchButtons)
+        swatchStack.spacing = 1
 
         // Width
         widthSlider.target = self
         widthSlider.action = #selector(widthChanged)
         widthSlider.toolTip = "Border width"
-        widthSlider.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        widthSlider.widthAnchor.constraint(equalToConstant: 70).isActive = true
         widthLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         widthLabel.textColor = .secondaryLabelColor
         widthLabel.widthAnchor.constraint(equalToConstant: 18).isActive = true
@@ -91,107 +73,70 @@ final class EditorToolbar: NSView {
         fillCheck.target = self
         fillCheck.action = #selector(fillChanged)
         fillCheck.toolTip = "Fill the inside of boxes and circles"
-        fillWell.color = NSColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 0.35)
         fillWell.toolTip = "Fill colour"
         fillWell.target = self
         fillWell.action = #selector(fillChanged)
-
-        // Undo / redo
-        for (b, symbol, tip, sel) in [(undoButton, "arrow.uturn.backward", "Undo (⌘Z)", #selector(undoTapped)),
-                                      (redoButton, "arrow.uturn.forward", "Redo (⇧⌘Z)", #selector(redoTapped))] {
-            b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
-            b.bezelStyle = .texturedRounded
-            b.toolTip = tip
-            b.target = self
-            b.action = sel
-        }
-
-        // Copy / Save
-        let copy = NSButton(title: "Copy", image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!,
-                            target: self, action: #selector(copyTapped))
-        copy.imagePosition = .imageLeading
-        copy.toolTip = "Copy to clipboard (⌘C)"
-        let save = NSButton(title: "Save", image: NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)!,
-                            target: self, action: #selector(saveTapped))
-        save.imagePosition = .imageLeading
-        save.bezelColor = .controlAccentColor
-        save.toolTip = "Save to folder (⌘S)"
-        [copy, save].forEach { $0.bezelStyle = .rounded }
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        opacitySlider.target = self
+        opacitySlider.action = #selector(fillChanged)
+        opacitySlider.toolTip = "Fill opacity"
+        opacitySlider.widthAnchor.constraint(equalToConstant: 60).isActive = true
+        opacityLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        opacityLabel.textColor = .secondaryLabelColor
+        opacityLabel.widthAnchor.constraint(equalToConstant: 32).isActive = true
 
         let stack = NSStackView(views: [
-            toolControl, divider(),
-            strokeWell, swatchStack, divider(),
-            widthIcon, widthSlider, widthLabel, divider(),
-            fillCheck, fillWell,
-            spacer,
-            undoButton, redoButton, divider(),
-            copy, save,
+            Glass.group([picker], inset: 5),
+            Glass.group([strokeWell, swatchStack, widthIcon, widthSlider, widthLabel]),
+            Glass.group([fillCheck, fillWell, opacitySlider, opacityLabel]),
         ])
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.alignment = .centerY
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
             strokeWell.widthAnchor.constraint(equalToConstant: 36),
             fillWell.widthAnchor.constraint(equalToConstant: 36),
         ])
-
-        let line = NSBox()
-        line.boxType = .separator
-        line.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(line)
-        NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor),
-            line.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        updateFillEnabled()
-    }
-
-    private func divider() -> NSView {
-        let v = NSBox()
-        v.boxType = .separator
-        v.heightAnchor.constraint(equalToConstant: 22).isActive = true
-        return v
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        bounds.fill()
+        show(style: EditorPreferences().style, fillColor: EditorPreferences().fillColor, isFillable: false)
     }
 
     // MARK: Public
 
     func select(_ newTool: Tool) {
         tool = newTool
-        toolControl.selectedSegment = Self.tools.firstIndex { $0.0 == newTool } ?? 0
-        updateFillEnabled()
+        picker.select(newTool)
         onToolChange?(newTool)
     }
 
-    func setUndoState(canUndo: Bool, canRedo: Bool) {
-        undoButton.isEnabled = canUndo
-        redoButton.isEnabled = canRedo
+    /// Updates the controls without sending changes back. `fillColor` is shown while the fill is off.
+    func show(style: ShapeStyle, fillColor: RGBA, isFillable: Bool) {
+        // Only touch controls that differ, so a slider or colour panel in use isn't disturbed.
+        if Self.rgba(strokeWell.color) != style.stroke { strokeWell.color = Self.color(style.stroke) }
+        if widthSlider.doubleValue.rounded() != style.lineWidth { widthSlider.doubleValue = style.lineWidth }
+        for b in swatchButtons { b.isSelected = Self.rgba(b.color).isClose(to: style.stroke) }
+        widthLabel.stringValue = "\(Int(style.lineWidth))"
+
+        fillCheck.state = style.fill != nil ? .on : .off
+        let fill = style.fill ?? fillColor
+        let opaque = RGBA(r: fill.r, g: fill.g, b: fill.b)
+        if Self.rgba(fillWell.color) != opaque { fillWell.color = Self.color(opaque) }
+        let percent = (fill.a * 100).rounded()
+        if opacitySlider.doubleValue.rounded() != percent { opacitySlider.doubleValue = percent }
+        opacityLabel.stringValue = "\(Int(percent))%"
+
+        fillCheck.isEnabled = isFillable
+        for control in [fillWell, opacitySlider] as [NSControl] { control.isEnabled = isFillable && style.fill != nil }
     }
 
     // MARK: Actions
 
-    @objc private func toolChanged() {
-        select(Self.tools[max(toolControl.selectedSegment, 0)].0)
-    }
-
     @objc private func strokeColorChanged() {
-        style.stroke = Self.rgba(strokeWell.color)
-        onStyleChange?(style)
+        onStyleChange?(.stroke(Self.rgba(strokeWell.color)))
     }
 
     @objc private func swatchTapped(_ sender: SwatchButton) {
@@ -200,27 +145,16 @@ final class EditorToolbar: NSView {
     }
 
     @objc private func widthChanged() {
-        style.lineWidth = CGFloat(widthSlider.doubleValue.rounded())
-        widthLabel.stringValue = "\(Int(style.lineWidth))"
-        onStyleChange?(style)
+        onStyleChange?(.lineWidth(CGFloat(widthSlider.doubleValue.rounded())))
     }
 
     @objc private func fillChanged() {
-        style.fill = fillCheck.state == .on ? Self.rgba(fillWell.color) : nil
-        updateFillEnabled()
-        onStyleChange?(style)
+        var color = Self.rgba(fillWell.color)
+        color.a = CGFloat(opacitySlider.doubleValue.rounded() / 100)
+        onStyleChange?(.fill(fillCheck.state == .on ? color : nil))
     }
 
-    private func updateFillEnabled() {
-        let fillable = tool == .box || tool == .circle
-        fillCheck.isEnabled = fillable
-        fillWell.isEnabled = fillable && fillCheck.state == .on
-    }
-
-    @objc private func undoTapped() { onUndo?() }
-    @objc private func redoTapped() { onRedo?() }
-    @objc private func copyTapped() { onCopy?() }
-    @objc private func saveTapped() { onSave?() }
+    private static func color(_ c: RGBA) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a) }
 
     static func rgba(_ c: NSColor) -> RGBA {
         let s = c.usingColorSpace(.sRGB) ?? c
@@ -228,30 +162,51 @@ final class EditorToolbar: NSView {
     }
 }
 
-/// Small round colour button.
-final class SwatchButton: NSButton {
+/// Small round colour button, with a ring around it while its colour is in use.
+final class SwatchButton: PointerButton {
+    private static let size: CGFloat = 22
+
     let color: NSColor
+    var isSelected = false {
+        didSet {
+            needsDisplay = true
+            setAccessibilityValue(isSelected)
+        }
+    }
 
     init(color: NSColor, target: AnyObject, action: Selector) {
         self.color = color
-        super.init(frame: CGRect(x: 0, y: 0, width: 18, height: 18))
+        super.init(frame: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
         self.target = target
         self.action = action
         isBordered = false
         title = ""
-        widthAnchor.constraint(equalToConstant: 18).isActive = true
-        heightAnchor.constraint(equalToConstant: 18).isActive = true
+        setAccessibilityRole(.radioButton)
+        widthAnchor.constraint(equalToConstant: Self.size).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.size).isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let r = bounds.insetBy(dx: 1.5, dy: 1.5)
+        let dot = NSBezierPath(ovalIn: bounds.insetBy(dx: 4, dy: 4))
         color.setFill()
-        NSBezierPath(ovalIn: r).fill()
+        dot.fill()
+        dot.lineWidth = 1
         NSColor.separatorColor.setStroke()
-        let p = NSBezierPath(ovalIn: r)
-        p.lineWidth = 1
-        p.stroke()
+        dot.stroke()
+        if isSelected {
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1))
+            ring.lineWidth = 2
+            NSColor.labelColor.setStroke()
+            ring.stroke()
+        }
+    }
+}
+
+private extension RGBA {
+    /// Ignores the tiny differences left by colour conversions.
+    func isClose(to o: RGBA) -> Bool {
+        max(abs(r - o.r), abs(g - o.g), abs(b - o.b), abs(a - o.a)) < 0.01
     }
 }

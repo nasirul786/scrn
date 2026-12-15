@@ -15,6 +15,7 @@ let package = Package(
             linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("ScreenCaptureKit")]
         ),
         .testTarget(name: "SCRNCoreTests", dependencies: ["SCRNCore"]),
+        .testTarget(name: "SCRNTests", dependencies: ["SCRN", "SCRNCore"]),
     ],
     swiftLanguageModes: [.v5]
 )

@@ -25,6 +25,10 @@ final class StatusMenu: NSObject {
             item.target = target
             item.representedObject = mode.rawValue
             item.image = NSImage(systemSymbolName: symbols[mode]!, accessibilityDescription: nil)
+            // macOS 27 hides menu icons unless asked. Set by name, so this also builds with the macOS 26 SDK.
+            if item.responds(to: Selector(("setPreferredImageVisibility:"))) {
+                item.setValue(1, forKey: "preferredImageVisibility") // NSMenuItem.ImageVisibility.visible
+            }
             if let hk = hotkeys[mode], let key = KeyNames.menuKeyEquivalent(for: hk.keyCode) {
                 item.keyEquivalent = key
                 item.keyEquivalentModifierMask = Self.flags(hk.modifiers)

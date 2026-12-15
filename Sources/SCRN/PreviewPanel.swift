@@ -31,14 +31,13 @@ final class PreviewPanel: NSObject {
         let ratio = min(maxThumb.width / capture.pointSize.width, maxThumb.height / capture.pointSize.height, 1)
         let thumbSize = CGSize(width: max(120, capture.pointSize.width * ratio), height: max(40, capture.pointSize.height * ratio))
         let buttonRow: CGFloat = 30
-        let size = CGSize(width: max(thumbSize.width, 236) + padding * 2, height: thumbSize.height + buttonRow + padding * 3)
+        let size = CGSize(width: max(thumbSize.width, 266) + padding * 2, height: thumbSize.height + buttonRow + padding * 3)
 
         let root = HoverView(frame: CGRect(origin: .zero, size: size))
-        root.material = .hudWindow
-        root.state = .active
-        root.wantsLayer = true
-        root.layer?.cornerRadius = 12
-        root.layer?.masksToBounds = true
+        let content = NSView()
+        let glass = Glass.surface(content, cornerRadius: 20, tint: .windowBackgroundColor.withAlphaComponent(0.6))
+        root.addSubview(glass)
+        Glass.pin(glass, to: root)
         root.onHoverChange = { [weak self] inside in
             if inside { self?.dismissWork?.cancel() } else { self?.scheduleDismiss() }
         }
@@ -48,12 +47,13 @@ final class PreviewPanel: NSObject {
         imageView.image = capture.nsImage
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.wantsLayer = true
-        imageView.layer?.cornerRadius = 6
+        imageView.layer?.cornerRadius = 10 // concentric with the panel's corners
+        imageView.layer?.masksToBounds = true
         imageView.layer?.borderWidth = 1
         imageView.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
         imageView.toolTip = "Click to edit"
         imageView.onClick = { [weak self] in self?.perform(self?.actions.edit) }
-        root.addSubview(imageView)
+        content.addSubview(imageView)
 
         let save = Self.button("Save", symbol: "square.and.arrow.down", target: self, action: #selector(saveTapped))
         let copy = Self.button("Copy", symbol: "doc.on.doc", target: self, action: #selector(copyTapped))
@@ -61,22 +61,22 @@ final class PreviewPanel: NSObject {
         let stack = NSStackView(views: [save, copy, edit])
         stack.distribution = .fillEqually
         stack.spacing = 6
-        stack.frame = CGRect(x: padding, y: padding, width: size.width - padding * 2 - 28, height: buttonRow)
-        root.addSubview(stack)
+        stack.frame = CGRect(x: padding, y: padding, width: size.width - padding * 2 - 32, height: buttonRow)
+        content.addSubview(stack)
 
-        let close = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")!,
+        let close = PointerButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")!,
                              target: self, action: #selector(closeTapped))
         close.isBordered = false
         close.contentTintColor = .secondaryLabelColor
         close.frame = CGRect(x: size.width - padding - 22, y: padding + 4, width: 22, height: 22)
         close.toolTip = "Discard"
-        root.addSubview(close)
+        content.addSubview(close)
 
         panel.contentView = root
         panel.setContentSize(size)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        if #available(macOS 26.0, *) { panel.hasShadow = false } else { panel.hasShadow = true } // glass draws its own edge
         panel.level = .floating
         panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
@@ -85,10 +85,10 @@ final class PreviewPanel: NSObject {
     }
 
     private static func button(_ title: String, symbol: String, target: AnyObject, action: Selector) -> NSButton {
-        let b = NSButton(title: title, image: NSImage(systemSymbolName: symbol, accessibilityDescription: title)!,
+        let b = PointerButton(title: title, image: NSImage(systemSymbolName: symbol, accessibilityDescription: title)!,
                          target: target, action: action)
         b.imagePosition = .imageLeading
-        b.bezelStyle = .rounded
+        b.bezelStyle = .rounded // a filled capsule: a glass button on a glass panel is hard to read
         b.controlSize = .regular
         return b
     }
@@ -142,7 +142,7 @@ final class PreviewPanel: NSObject {
     @objc private func closeTapped() { handled = true; close() }
 }
 
-private final class HoverView: NSVisualEffectView {
+private final class HoverView: NSView {
     var onHoverChange: ((Bool) -> Void)?
 
     override func updateTrackingAreas() {

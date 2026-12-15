@@ -69,7 +69,7 @@ final class SelectionOverlay {
         guard let view = windows.first?.contentView as? OverlayView, case .window(let list) = view.mode else { return }
         let p = Coords.cocoaToCG(NSEvent.mouseLocation)
         hovered = list.first { $0.frame.contains(p) }
-        windows.forEach { $0.contentView?.needsDisplay = true }
+        windows.forEach { ($0.contentView as? OverlayView)?.refresh() }
     }
 }
 
@@ -102,6 +102,14 @@ private final class OverlayView: NSView {
     private let showsHint: Bool
     private var dragStart: CGPoint?
     private var dragCurrent: CGPoint?
+    private let sizeLabel = GlassLabel(font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium), padding: CGSize(width: 12, height: 6))
+    private let hintLabel = GlassLabel(font: .systemFont(ofSize: 14, weight: .medium), padding: CGSize(width: 18, height: 10))
+
+    /// Redraws the dimming and highlight, and moves the labels.
+    func refresh() {
+        needsDisplay = true
+        updateLabels()
+    }
 
     init(frame: CGRect, screen: NSScreen, mode: SelectionOverlay.Mode, owner: SelectionOverlay, showsHint: Bool) {
         self.screen = screen
@@ -111,6 +119,15 @@ private final class OverlayView: NSView {
         super.init(frame: frame)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect, .cursorUpdate],
                                        owner: self, userInfo: nil))
+        if case .window = mode { hintLabel.text = "Click a window to capture  ·  Esc to cancel" }
+        else { hintLabel.text = "Drag to capture an area  ·  Esc to cancel" }
+        hintLabel.setFrameOrigin(CGPoint(x: frame.width / 2 - hintLabel.frame.width / 2, y: frame.height / 2 - hintLabel.frame.height / 2))
+        // The overlay is always dark, whatever the system appearance.
+        for label in [sizeLabel, hintLabel] {
+            label.appearance = NSAppearance(named: .darkAqua)
+            addSubview(label)
+        }
+        updateLabels()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -139,7 +156,7 @@ private final class OverlayView: NSView {
             let p = clamp(convert(event.locationInWindow, from: nil))
             dragStart = p
             dragCurrent = p
-            needsDisplay = true
+            refresh()
         case .window:
             owner.updateHover()
             if let w = owner.hovered { owner.finish(.window(w)) }
@@ -149,7 +166,7 @@ private final class OverlayView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard case .area = mode, dragStart != nil else { return }
         dragCurrent = clamp(convert(event.locationInWindow, from: nil))
-        needsDisplay = true
+        refresh()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -205,42 +222,27 @@ private final class OverlayView: NSView {
                 let path = NSBezierPath(rect: r.insetBy(dx: 0.5, dy: 0.5))
                 path.lineWidth = 1
                 path.stroke()
-                drawSizeLabel(for: r)
             }
-        } else if showsHint {
-            let text: String
-            if case .window = mode { text = "Click a window to capture  ·  Esc to cancel" }
-            else { text = "Drag to capture an area  ·  Esc to cancel" }
-            drawBadge(text, centeredAt: CGPoint(x: bounds.midX, y: bounds.midY))
         }
     }
 
-    private func drawSizeLabel(for r: CGRect) {
-        let scale = screen.backingScaleFactor
-        let text = "\(Int((r.width * scale).rounded())) × \(Int((r.height * scale).rounded()))"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.white,
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        var box = CGRect(x: r.maxX - size.width - 12, y: r.minY - size.height - 12, width: size.width + 12, height: size.height + 6)
-        if box.minY < 4 { box.origin.y = r.minY + 6 }
-        if box.minX < 4 { box.origin.x = r.minX }
-        NSColor.black.withAlphaComponent(0.75).setFill()
-        NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
-        (text as NSString).draw(at: CGPoint(x: box.minX + 6, y: box.minY + 3), withAttributes: attrs)
-    }
-
-    private func drawBadge(_ text: String, centeredAt c: CGPoint) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 14, weight: .medium),
-            .foregroundColor: NSColor.white,
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        let box = CGRect(x: c.x - size.width / 2 - 14, y: c.y - size.height / 2 - 8, width: size.width + 28, height: size.height + 16)
-        NSColor.black.withAlphaComponent(0.7).setFill()
-        NSBezierPath(roundedRect: box, xRadius: 10, yRadius: 10).fill()
-        (text as NSString).draw(at: CGPoint(x: box.minX + 14, y: box.minY + 8), withAttributes: attrs)
+    /// Shows the selection's size on a glass capsule by its bottom-right corner, or the hint in the middle.
+    private func updateLabels() {
+        if case .area = mode, let a = dragStart, let b = dragCurrent {
+            let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+            let scale = screen.backingScaleFactor
+            sizeLabel.text = "\(Int((r.width * scale).rounded())) × \(Int((r.height * scale).rounded()))"
+            let size = sizeLabel.frame.size
+            var origin = CGPoint(x: r.maxX - size.width, y: r.minY - size.height - 8)
+            if origin.y < 4 { origin.y = r.minY + 8 }
+            origin.x = max(origin.x, 4)
+            sizeLabel.setFrameOrigin(origin)
+            sizeLabel.isHidden = false
+            hintLabel.isHidden = true
+        } else {
+            sizeLabel.isHidden = true
+            hintLabel.isHidden = !showsHint || owner.hovered != nil
+        }
     }
 }
 
@@ -263,6 +265,7 @@ extension OverlayView {
     fileprivate func setDocSelection(_ r: CGRect) {
         dragStart = CGPoint(x: r.minX, y: r.minY)
         dragCurrent = CGPoint(x: r.maxX, y: r.maxY)
+        refresh()
     }
 }
 #endif

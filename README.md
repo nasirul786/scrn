@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.jpg" alt="SCRN: the menu bar menu, the editor with arrows, boxes and circles, and the floating preview">
+  <img src="docs/images/hero.jpg" alt="SCRN over a web article: the menu bar menu, the Liquid Glass editor with an arrow, a highlighted box and a circle, and the floating preview">
 </p>
 
 ## Features
@@ -27,9 +27,10 @@
   - **Full screen** (⇧⌘1): the screen your mouse is on.
   - **Window** (⇧⌘6): hover a window and click it. The shadow is left out.
 - **Floating preview** after every shot, with **Save**, **Copy** and **Edit**. Leave it alone and the shot is saved.
-- **A simple editor**: free brush, arrow, box, circle and line, with any colour, line width and an optional fill. It has undo and redo, **⌘C** to copy and **⌘S** to save.
+- **A simple editor**: free brush, arrow, box, circle and line, with any colour, line width and an optional see-through fill. Click a drawing to move, resize, rotate, restyle or delete it. It has undo and redo, **⌘C** to copy and **⌘S** to save, and it remembers the tool and style you used last.
 - **Retina-sharp.** Images are captured at full pixel resolution.
 - **Your choice of output**: PNG or JPG, any save folder, and what happens after a capture (preview, save, copy or open the editor).
+- **Liquid Glass** on macOS 26 and later, with a frosted look on macOS 14 and 15.
 - **Native and light.** It's written in Swift with AppKit and ScreenCaptureKit, and has no dependencies.
 
 ## Screenshots
@@ -38,13 +39,15 @@
 
 Drag anywhere on the screen. The selection shows its size in real pixels. Esc, a right-click or a click without dragging cancels.
 
-<img src="docs/images/area-selection.jpg" alt="Dragging out an area: the screen is dimmed except the selection, with a 1520 × 940 size label">
+<img src="docs/images/area-selection.jpg" alt="Dragging out an area: the screen is dimmed except the selection, with a 1580 × 1060 size label">
 
 ### Mark it up
 
 Brush, arrow, box, circle and line. Pick a colour from the swatches or any colour from the colour well. Set the line width, and fill boxes and circles if you like. Hold **Shift** for squares, perfect circles and 45° lines.
 
-<img src="docs/images/editor.jpg" alt="The SCRN editor with a red arrow, a filled red box, a yellow circle and a green scribble on a screenshot">
+Click a drawing to select it, then drag it to move it, drag a handle to resize it, drag the round arrow to rotate it (hold **Shift** for 15° steps), or change its colour, width, fill and fill opacity in the toolbar. Hold **Option** to draw on top of a drawing instead of moving it.
+
+<img src="docs/images/editor.jpg" alt="The SCRN editor with a red arrow, a blue circle, an orange underline and a selected box with a see-through yellow fill on a screenshot of an article">
 
 ### Menu and quick preview
 
@@ -58,7 +61,22 @@ Brush, arrow, box, circle and line. Pick a colour from the swatches or any colou
 
 ## Install
 
-SCRN is built from source. It takes about a minute and needs only the free **Xcode Command Line Tools**; the full Xcode app isn't needed.
+### Download
+
+1. Get the **.dmg** file from the [latest release](https://github.com/nasirul786/scrn/releases/latest), open it, and drag **SCRN** onto **Applications**.
+2. Open SCRN. macOS blocks it the first time, because the app isn't notarized by Apple. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+You can also skip step 2's warning by running this before you open it:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/SCRN.app
+```
+
+The download is for Macs with Apple silicon. On an Intel Mac, build it from source.
+
+### Build from source
+
+It takes about a minute and needs only the free **Xcode Command Line Tools** (version 26 or later); the full Xcode app isn't needed.
 
 ```bash
 xcode-select --install
@@ -77,16 +95,6 @@ open ~/Applications/SCRN.app
 ```
 
 `--install` builds `build/SCRN.app`, copies it to `~/Applications` and replaces any copy that is running. To have SCRN start with your Mac, turn on **Launch SCRN at login** in Settings.
-
-<details>
-<summary><b>Downloaded SCRN.app from Releases instead?</b></summary>
-
-Release builds are ad-hoc signed, not notarized, so macOS blocks the first launch. Move SCRN to Applications, then either:
-
-- open **System Settings → Privacy & Security** and click **Open Anyway**, or
-- run `xattr -dr com.apple.quarantine /Applications/SCRN.app`
-
-</details>
 
 ### Screen Recording permission
 
@@ -129,7 +137,12 @@ The capture shortcuts work from any app. To change one, click it in **Settings �
 | ⌘Z / ⇧⌘Z | Undo / redo |
 | B / A / R / O / L | Brush / arrow / box (rectangle) / circle (oval) / line |
 | Shift + drag | Square, perfect circle, or 45° line and arrow |
-| Esc or ⌘W | Close (asks first if there are unsaved changes) |
+| Click / drag a drawing | Select / move it (with the brush, click it first) |
+| Drag the round arrow | Rotate the selected drawing (Shift for 15° steps) |
+| ⌫ | Delete the selected drawing |
+| Option + drag | Draw even when starting on another drawing |
+| Esc | Deselect, or close if nothing is selected |
+| ⌘W | Close (asks first if there are unsaved changes) |
 
 Files are named like `SCRN 2026-12-14 at 10.32.05.png`. If the chosen folder is missing, SCRN saves to the Desktop. If it can't save at all, it copies the image to the clipboard so the shot isn't lost.
 
@@ -144,7 +157,7 @@ scripts/check.sh build
 ```
 
 ```bash
-scripts/build-app.sh --zip
+scripts/build-app.sh --release
 ```
 
 ```bash
@@ -152,8 +165,8 @@ scripts/screenshots.sh
 ```
 
 - `check.sh test` runs the test suite and prints only the errors and the summary. `check.sh build` does the same for a debug build. With full Xcode, plain `swift build` and `swift test` work too.
-- `build-app.sh --zip` builds the app and packs `build/SCRN-<version>.zip` for a GitHub release.
-- `screenshots.sh` regenerates the images in this README from SCRN's real windows, using a debug-only `--doc-screenshots` mode. Nothing is captured from your screen.
+- `build-app.sh --release` builds the app and packs `build/SCRN-<version>.dmg` and `.zip` for a GitHub release.
+- `screenshots.sh` retakes the images in this README: SCRN's real windows over the example web pages in `docs/demo`. It only takes pictures of SCRN's own windows.
 
 ### Project layout
 
@@ -164,10 +177,10 @@ Sources/
     Capture/       ScreenCaptureKit capture and the area / window selection overlay
     Editor/        Editor window, canvas and toolbar
     Settings/      SwiftUI settings window
-Tests/SCRNCoreTests/   Swift Testing suite
+Tests/             Swift Testing suites for the logic and the editor window
 Resources/         Info.plist and the app icon
 scripts/           Build, test, packaging and screenshot scripts
-docs/              README images and the original design notes
+docs/              README images, the example pages behind them, and the original design notes
 ```
 
 ## Contributing

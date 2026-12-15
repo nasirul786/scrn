@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- A made-up article, used as the web page behind SCRN in the README screenshots. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Why every lighthouse blinks differently</title>
+<style>
+  :root { --mist: #e3efec; --ink: #12343b; --deep: #0e5c66; --red: #d8412f; --lamp: #ffc93c; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1400px; height: 820px; overflow: hidden; background: var(--mist); color: var(--ink); font: 18px/1.55 Charter, Georgia, serif; position: relative; }
+  .browser { height: 46px; background: #f7f9f8; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid #c9d8d5; font: 13px -apple-system, sans-serif; color: #41585d; position: relative; z-index: 2; }
+  .address { background: #e4ebe9; border-radius: 8px; padding: 6px 0; width: 460px; text-align: center; }
+  article { position: absolute; left: 72px; top: 72px; width: 716px; }
+  .name { font: 700 22px/1 Superclarendon, Rockwell, serif; color: var(--red); margin-bottom: 20px; }
+  h1 { font: 900 50px/1.08 Superclarendon, Rockwell, serif; letter-spacing: -.015em; margin-bottom: 14px; text-wrap: balance; }
+  .intro { font-size: 21px; line-height: 1.45; color: var(--deep); margin-bottom: 14px; max-width: 640px; }
+  .body { max-width: 660px; margin-bottom: 18px; }
+  .row { display: grid; grid-template-columns: 138px 1fr; align-items: center; height: 44px; padding: 0 10px; }
+  .row b { font: 700 16px Superclarendon, Rockwell, serif; }
+  .night { display: flex; height: 26px; background: var(--ink); border-radius: 4px; position: relative; overflow: hidden; }
+  .night i { position: absolute; top: 0; bottom: 0; background: var(--lamp); }
+  .seconds { display: flex; justify-content: space-between; margin: 2px 10px 0 148px; font-size: 14px; color: var(--deep); }
+  svg { position: absolute; right: 0; top: 46px; width: 560px; height: 774px; }
+</style>
+<body>
+<div class="browser"><div class="address">saltmarsh.example/lighthouses</div></div>
+<article>
+  <p class="name">Saltmarsh</p>
+  <h1>Why every lighthouse <span id="blinks">blinks</span> differently</h1>
+  <p class="intro">At night a lamp on its own tells a sailor very little. Its rhythm tells them exactly where they are.</p>
+  <p class="body">No two lights on the same stretch of coast share a pattern. A navigator counts the flashes, <span id="times">times the gap with a watch</span> and looks for the match on a chart. Three quick flashes every ten seconds can only be Tern Rock.</p>
+  <div class="row" id="gull"><b>Gull Point</b><div class="night"><i style="left:4%;width:5%"></i><i style="left:54%;width:5%"></i></div></div>
+  <div class="row" id="tern"><b>Tern Rock</b><div class="night"><i style="left:10%;width:4%"></i><i style="left:19%;width:4%"></i><i style="left:28%;width:4%"></i></div></div>
+  <div class="row" id="marrow"><b>Marrow Head</b><div class="night"><i style="left:0;width:20%"></i><i style="left:40%;width:20%"></i><i style="left:80%;width:20%"></i></div></div>
+  <div class="seconds"><span>0 seconds</span><span>5</span><span>10</span></div>
+</article>
+<svg viewBox="0 0 560 774" aria-hidden="true">
+  <path d="M90 0H560V774H0C70 640 10 520 60 380S40 120 90 0Z" fill="#17566a"/>
+  <clipPath id="c"><path d="M90 0H560V774H0C70 640 10 520 60 380S40 120 90 0Z"/></clipPath>
+  <g clip-path="url(#c)">
+    <path d="M0 420H560V560H0Z" fill="#f08a4b"/><path d="M0 340H560V430H0Z" fill="#c9574a"/><path d="M0 262H560V345H0Z" fill="#7a4560"/><path d="M0 190H560V265H0Z" fill="#3d4d68"/>
+    <circle cx="190" cy="520" r="58" fill="#ffd977"/>
+    <path d="M372 196L-40 60V250Z" fill="#ffc93c" opacity=".55"/><path d="M372 196L620 120V300Z" fill="#ffc93c" opacity=".55"/>
+    <g fill="#e3efec"><circle cx="150" cy="40" r="2.5"/><circle cx="240" cy="92" r="2"/><circle cx="300" cy="36" r="3"/><circle cx="470" cy="62" r="2.5"/><circle cx="520" cy="150" r="2"/><circle cx="210" cy="160" r="2"/><circle cx="430" cy="24" r="2"/></g>
+    <path d="M0 530C90 516 180 544 280 530S470 516 560 530V774H0Z" fill="#0e5c66"/>
+    <path d="M120 548h150M90 566h80M180 582h70" stroke="#ffd977" stroke-width="5" stroke-linecap="round"/>
+    <path d="M0 610C100 594 190 626 300 608S480 596 560 612V774H0Z" fill="#0b4450"/>
+    <path d="M236 600C280 540 320 560 344 524C400 508 450 522 480 560C520 566 540 590 560 600V774H210Z" fill="#12242b"/>
+    <path d="M338 540L350 226H394L406 540Z" fill="#f4f7f5"/>
+    <path d="M347.800 284H396.200L398.600 346H345.400ZM343 408H401L403.500 470H340.700Z" fill="#d8412f"/>
+    <rect x="336" y="214" width="72" height="14" rx="3" fill="#12242b"/><rect x="350" y="176" width="44" height="40" fill="#ffc93c"/><path d="M350 176h44M361 176v40M372 176v40M383 176v40" stroke="#12242b" stroke-width="4"/><path d="M342 178L372 146L402 178Z" fill="#d8412f"/><circle cx="372" cy="142" r="5" fill="#12242b"/>
+    <path d="M364 540v-34a8 8 0 0 1 16 0v34Z" fill="#12242b"/><rect x="366" y="372" width="12" height="18" rx="6" fill="#12242b"/>
+    <path d="M420 560V512L452 490L484 512V566Z" fill="#e3efec"/><path d="M412 516L452 486L492 516" fill="none" stroke="#d8412f" stroke-width="9"/><rect x="444" y="524" width="16" height="18" fill="#ffc93c"/>
+    <path d="M110 640H196L180 664H128Z" fill="#d8412f"/><path d="M150 634V574L188 630Z" fill="#f4f7f5"/><path d="M144 634V590L118 630Z" fill="#e3efec"/>
+    <path d="M0 694C110 676 200 712 320 692S480 682 560 698V774H0Z" fill="#08343e"/>
+    <path d="M96 330q12-14 24 0q12-14 24 0M180 300q9-11 18 0q9-11 18 0M470 360q10-12 20 0q10-12 20 0" fill="none" stroke="#f4f7f5" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>
+</body>
+</html>

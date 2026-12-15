@@ -62,19 +62,9 @@ enum Toast {
         hideWork?.cancel()
         panel?.orderOut(nil)
 
-        let label = NSTextField(labelWithString: message)
-        label.font = .systemFont(ofSize: 13, weight: .medium)
-        label.textColor = .labelColor
-        label.sizeToFit()
-        let size = CGSize(width: label.frame.width + 32, height: 34)
-
-        let effect = NSVisualEffectView(frame: CGRect(origin: .zero, size: size))
-        effect.material = .hudWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = 10
-        label.frame.origin = CGPoint(x: 16, y: (size.height - label.frame.height) / 2)
-        effect.addSubview(label)
+        let label = GlassLabel(font: .systemFont(ofSize: 13, weight: .medium), padding: CGSize(width: 18, height: 10))
+        label.text = message
+        let size = label.frame.size
 
         let screen = NSScreen.underMouse.visibleFrame
         let p = NSPanel(contentRect: CGRect(x: screen.midX - size.width / 2, y: screen.maxY - size.height - 24,
@@ -83,10 +73,10 @@ enum Toast {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.level = .statusBar
-        p.hasShadow = true
+        if #available(macOS 26.0, *) { p.hasShadow = false } else { p.hasShadow = true }
         p.ignoresMouseEvents = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.contentView = effect
+        p.contentView = label
         p.orderFrontRegardless()
         panel = p
 

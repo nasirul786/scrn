@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- A made-up article, used as the web page behind SCRN in the README screenshots. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Your loaf is telling you what went wrong</title>
+<style>
+  :root { --butter: #ffd23f; --crust: #7a3511; --rye: #43200c; --crumb: #fff1cc; --berry: #31398f; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1400px; height: 820px; overflow: hidden; background: var(--butter); color: var(--rye); font: 500 18px/1.5 "Avenir Next", sans-serif; }
+  .browser { height: 46px; background: #fffaf0; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid #e3c65e; font: 13px -apple-system, sans-serif; color: #6b5540; }
+  .address { background: #f3ead6; border-radius: 8px; padding: 6px 0; width: 460px; text-align: center; }
+  header { display: flex; justify-content: space-between; align-items: baseline; padding: 26px 64px 0; font-weight: 600; }
+  header b { font: 800 30px/1 Futura, "Avenir Next", sans-serif; color: var(--berry); letter-spacing: -.02em; }
+  h1 { font: 800 86px/.94 "Futura-CondensedExtraBold", Futura, sans-serif; color: var(--crust); padding: 22px 64px 0; max-width: 1180px; letter-spacing: -.01em; }
+  .loaves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 44px; padding: 34px 64px 0; }
+  svg { width: 100%; height: 270px; display: block; }
+  h2 { font: 800 24px/1.2 Futura, sans-serif; margin: 14px 0 4px; }
+  p { max-width: 350px; }
+</style>
+<body>
+<div class="browser"><div class="address">secondrise.example/read-the-crumb</div></div>
+<header><b>Second Rise</b><span>Recipes &nbsp; Techniques &nbsp; Troubleshooting</span></header>
+<h1>Your loaf is telling you what went wrong</h1>
+<section class="loaves">
+  <div><svg viewBox="0 0 390 270" data-holes="tunnels"></svg><h2>Dense, with a few big tunnels</h2><p>It went into the oven too early. Give the dough another hour somewhere warm.</p></div>
+  <div><svg viewBox="0 0 390 270" data-holes="even"></svg><h2>Open and even</h2><p>You got it right. Write down the time and the temperature of your kitchen.</p></div>
+  <div><svg viewBox="0 0 390 270" data-holes="flat"></svg><h2>Flat and tight</h2><p>It rose for too long and ran out of strength. Bake it sooner next time.</p></div>
+</section>
+<script>
+  // Seeded, so the slices look the same every time.
+  let seed = 7
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const shapes = {
+    tunnels: 'M30 250C14 250 18 190 22 150C10 110 40 74 92 70C130 30 250 28 292 66C350 66 380 108 366 152C372 196 376 250 358 250Z',
+    even: 'M34 250C16 250 20 180 24 138C6 88 48 46 104 44C150 4 240 6 284 40C346 40 384 92 366 140C370 190 374 250 356 250Z',
+    flat: 'M30 250C10 250 12 222 18 196C4 166 44 138 100 136C150 116 242 118 290 134C350 136 386 166 372 196C378 222 380 250 360 250Z',
+  }
+  for (const svg of document.querySelectorAll('svg')) {
+    const kind = svg.dataset.holes, d = shapes[kind], top = kind === 'flat' ? 150 : 70
+    let holes = ''
+    const add = (x, y, rx, ry) => holes += `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${random() * 50 - 25} ${x} ${y})" fill="#e8bd74"/>`
+    const count = { tunnels: 60, even: 120, flat: 110 }[kind], size = { tunnels: 3, even: 11, flat: 3 }[kind]
+    for (let i = 0; i < count; i++) { const r = 2 + random() * size; add(36 + random() * 318, top + random() * (238 - top), r * 1.35, r) }
+    if (kind === 'tunnels') { add(150, 108, 46, 24); add(252, 98, 38, 20); add(206, 150, 26, 13) }
+    svg.innerHTML = `<clipPath id="${kind}"><path d="${d}" transform="translate(16 14) scale(.918 .9)"/></clipPath><path d="${d}" fill="#7a3511"/><g clip-path="url(#${kind})"><rect width="390" height="270" fill="#fff1cc"/>${holes}</g>`
+  }
+</script>
+</body>
+</html>

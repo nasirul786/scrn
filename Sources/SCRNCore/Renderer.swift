@@ -12,6 +12,12 @@ public func draw(_ annotation: Annotation, in ctx: CGContext) {
     ctx.setLineCap(.round)
     ctx.setLineJoin(.round)
     ctx.setStrokeColor(style.stroke.cgColor)
+    if annotation.rotation != 0 {
+        let c = annotation.center
+        ctx.translateBy(x: c.x, y: c.y)
+        ctx.rotate(by: annotation.rotation)
+        ctx.translateBy(x: -c.x, y: -c.y)
+    }
 
     switch annotation.shape {
     case .brush(let points):
@@ -38,7 +44,7 @@ public func draw(_ annotation: Annotation, in ctx: CGContext) {
         ctx.strokePath()
 
     case .arrow(let a, let b):
-        let headLength = max(10, style.lineWidth * 4)
+        let headLength = arrowHeadLength(lineWidth: style.lineWidth)
         let (p1, p2) = arrowHeadPoints(from: a, to: b, length: headLength)
         // Stop the shaft inside the head so the round cap doesn't poke past the tip.
         let base = CGPoint(x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2)

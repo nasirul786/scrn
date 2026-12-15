@@ -7,6 +7,8 @@ public func normalizedRect(from a: CGPoint, to b: CGPoint, minSize: CGFloat = 4)
     return (r.width < minSize || r.height < minSize) ? nil : r
 }
 
+public func arrowHeadLength(lineWidth: CGFloat) -> CGFloat { max(10, lineWidth * 4) }
+
 /// The two back corners of an arrow head whose tip is at `end`.
 public func arrowHeadPoints(from start: CGPoint, to end: CGPoint, length: CGFloat, angle: CGFloat = .pi / 7) -> (CGPoint, CGPoint) {
     let theta = atan2(end.y - start.y, end.x - start.x)

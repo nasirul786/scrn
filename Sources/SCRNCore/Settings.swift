@@ -15,6 +15,7 @@ public final class AppSettings {
         static let format = "format"
         static let afterCapture = "afterCapture"
         static let playSound = "playSound"
+        static let editorPreferences = "editorPreferences"
         static func hotkey(_ m: CaptureMode) -> String { "hotkey.\(m.rawValue)" }
     }
 
@@ -40,6 +41,14 @@ public final class AppSettings {
     public var playSound: Bool {
         get { defaults.object(forKey: Key.playSound) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.playSound) }
+    }
+
+    public var editorPreferences: EditorPreferences {
+        get {
+            defaults.data(forKey: Key.editorPreferences)
+                .flatMap { try? JSONDecoder().decode(EditorPreferences.self, from: $0) } ?? EditorPreferences()
+        }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Key.editorPreferences) }
     }
 
     public func hotkey(for mode: CaptureMode) -> Hotkey {

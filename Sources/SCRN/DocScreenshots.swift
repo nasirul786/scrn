@@ -1,224 +1,262 @@
 #if DEBUG
 import AppKit
+import WebKit
 import SCRNCore
 
-/// Debug builds only: `SCRN --doc-screenshots <outDir>` renders the README images from SCRN's real windows
-/// (menu, area overlay, preview, editor, settings), placed on a generated wallpaper, then quits.
-/// Run it through `scripts/screenshots.sh`. Needs no Screen Recording permission: nothing is captured from the screen.
+/// Debug builds only: `SCRN --doc-screenshots <demoDir> <outDir>` makes the README images, then quits. Run it through
+/// `scripts/screenshots.sh`. It puts SCRN's windows over an example web page from docs/demo and takes a picture of just those
+/// windows, so the Liquid Glass is real and nothing else on the screen is captured. Needs no Screen Recording
+/// permission, because an app may always capture its own windows.
 @MainActor
 enum DocScreenshots {
     static func runIfRequested(app: AppDelegate) -> Bool {
         let args = CommandLine.arguments
-        guard let i = args.firstIndex(of: "--doc-screenshots"), i + 1 < args.count else { return false }
-        let outDir = URL(fileURLWithPath: args[i + 1])
+        guard let i = args.firstIndex(of: "--doc-screenshots"), i + 2 < args.count else { return false }
+        let demoDir = URL(fileURLWithPath: args[i + 1]), outDir = URL(fileURLWithPath: args[i + 2])
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         NSApp.appearance = NSAppearance(named: .darkAqua)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            MainActor.assumeIsolated { Run(app: app, outDir: outDir).start() }
+        Task {
+            await Shoot(app: app, demoDir: demoDir, outDir: outDir).run()
+            exit(0)
         }
         return true
     }
+}
 
-    // MARK: - The run
+@MainActor
+private final class Shoot {
+    let app: AppDelegate
+    let demoDir: URL
+    let outDir: URL
+    let size = CGSize(width: 1400, height: 820)
+    let stage: NSWindow
 
-    @MainActor private final class Run {
-        let app: AppDelegate
-        let outDir: URL
-        var settingsShot: NSImage!
-        var editorShot: NSImage!
-        var previewShot: NSImage!
-        var menuShot: NSImage!
-        var capture: Capture!
+    private let web = WKWebView(frame: .zero)
 
-        /// The desktop scene that gets "captured": wallpaper with the Settings window on it (points, top-left origin).
-        let sceneSize = CGSize(width: 1180, height: 700)
-        let settingsTopLeft = CGPoint(x: 560, y: 54)
-        /// The area the user drags out in the scene (top-left origin).
-        let selection = CGRect(x: 300, y: 34, width: 760, height: 470)
+    /// The area "captured" for the editor, on the stage (points, top-left origin).
+    let selection = CGRect(x: 40, y: 58, width: 790, height: 530)
 
-        init(app: AppDelegate, outDir: URL) {
-            self.app = app
-            self.outDir = outDir
+    init(app: AppDelegate, demoDir: URL, outDir: URL) {
+        self.app = app
+        self.demoDir = demoDir
+        self.outDir = outDir
+        let visible = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        stage = NSWindow(contentRect: CGRect(x: (visible.midX - size.width / 2).rounded(), y: (visible.midY - size.height / 2).rounded(),
+                                             width: size.width, height: size.height),
+                         styleMask: [.borderless], backing: .buffered, defer: false)
+        stage.isReleasedWhenClosed = false
+        stage.hasShadow = false
+    }
+
+    func run() async {
+        NSApp.activate(ignoringOtherApps: true)
+        web.frame = CGRect(origin: .zero, size: size)
+        stage.contentView = NSView(frame: web.frame)
+        stage.contentView?.addSubview(web)
+        stage.orderFrontRegardless()
+
+        // Settings, over the first article.
+        await open("bread")
+        SettingsWindow.show(app: app)
+        guard let settings = NSApp.windows.first(where: { $0.title == "SCRN Settings" }) else { fail("no settings window") }
+        place(settings, topLeft: CGPoint(x: 460, y: 66))
+        seat(settings)
+        await settle()
+        write(shoot([stage, settings], in: CGRect(x: 240, y: 0, width: 920, height: size.height)), "settings")
+        settings.orderOut(nil)
+
+        // The area the editor will show, at full resolution like a real capture.
+        await open("lighthouses")
+        let captured = Capture(image: shoot([stage], in: selection), pointSize: selection.size)
+
+        // Dragging out that area.
+        let overlay = NSWindow(contentRect: stage.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        overlay.isReleasedWhenClosed = false
+        overlay.isOpaque = false
+        overlay.backgroundColor = .clear
+        overlay.contentView = SelectionOverlay.docView(size: size, selection: CGRect(
+            x: selection.minX, y: size.height - selection.maxY, width: selection.width, height: selection.height))
+        overlay.orderFrontRegardless()
+        await settle()
+        write(withCrosshair(shoot([stage, overlay], in: CGRect(origin: .zero, size: size))), "area-selection")
+        overlay.orderOut(nil)
+
+        // The preview after a capture.
+        PreviewPanel.show(captured, onSave: {}, onCopy: {}, onEdit: {})
+        await settle()
+        guard let preview = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible && $0.level == .floating }) else { fail("no preview panel") }
+        place(preview, topLeft: CGPoint(x: size.width - preview.frame.width - 24, y: size.height - preview.frame.height - 24))
+        await settle()
+        write(shoot([stage, preview], around: preview, padding: 24), "preview")
+
+        // A menu bar along the top, with the page moved down below it.
+        let bar = NSImageView(frame: CGRect(x: 0, y: size.height - 26, width: size.width, height: 26))
+        bar.image = render(size: bar.frame.size) { r in
+            NSColor(srgbRed: 0.07, green: 0.20, blue: 0.23, alpha: 1).setFill()
+            r.fill()
+            self.menuIconX = drawMenuBar(in: r)
         }
+        stage.contentView?.addSubview(bar)
+        web.frame.origin.y = -26
+        await settle()
 
-        func start() {
-            // 1. Settings window.
-            SettingsWindow.show(app: app)
-            guard let settingsWindow = NSApp.windows.first(where: { $0.title == "SCRN Settings" }) else { exit(3) }
-            settingsWindow.layoutIfNeeded()
-            settingsWindow.displayIfNeeded()
-            settingsShot = windowImage(settingsWindow)
-            settingsWindow.orderOut(nil)
+        // The editor, with a drawing selected.
+        let editor = EditorWindowController(capture: captured, settings: AppSettings(defaults: UserDefaults(suiteName: "scrn-doc-screenshots")!))
+        guard let window = editor.window else { fail("no editor window") }
+        editor.present()
+        place(window, topLeft: CGPoint(x: 40, y: 88))
+        seat(window)
+        await annotate(editor)
+        await settle()
+        write(shoot([stage, window], in: CGRect(x: 0, y: 26, width: 1000, height: size.height - 26)), "editor")
 
-            // 2. The captured area, rendered from the scene at 2x like a Retina capture.
-            let scene = sceneImage()
-            let crop = render(size: selection.size) { r in
-                scene.draw(in: CGRect(x: -self.selection.minX, y: -(self.sceneSize.height - self.selection.maxY),
-                                      width: self.sceneSize.width, height: self.sceneSize.height))
-            }
-            guard let cg = crop.cgImage else { exit(4) }
-            capture = Capture(image: cg, pointSize: selection.size)
-
-            // 3. Editor with annotations.
-            editorShot = editorImage()
-
-            // 4. Preview panel (it slides in, so give it a moment).
-            PreviewPanel.show(capture, onSave: {}, onCopy: {}, onEdit: {})
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                MainActor.assumeIsolated {
-                    if let panel = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible && $0.frame.width > 200 }),
-                       let view = panel.contentView {
-                        self.previewShot = viewImage(view)
-                        panel.orderOut(nil)
-                    }
-                    // 5. Menu (pops up modally; captured from inside its tracking loop).
-                    self.menuShot = self.menuImage()
-                    self.writeAll()
-                    exit(0)
-                }
-            }
+        // Everything together, with the menu open.
+        await settle()
+        shootMenu { menuWindows, menu in
+            self.write(self.shoot([self.stage, window, preview] + menuWindows, in: CGRect(origin: .zero, size: self.size)), "hero")
+            let left = max(self.topLeft(of: menu).x - 60, 0)
+            self.write(self.shoot([self.stage] + menuWindows, in: CGRect(x: left, y: 0, width: self.size.width - left, height: menu.frame.height + 60)), "menu")
         }
+    }
 
-        private func sceneImage() -> NSImage {
-            render(size: sceneSize) { r in
-                drawWallpaper(in: r)
-                drawWindow(self.settingsShot, at: topLeftRect(self.settingsTopLeft, self.settingsShot.size, in: r))
-            }
-        }
+    // MARK: Stage
 
-        private func editorImage() -> NSImage {
-            let editor = EditorWindowController(capture: capture, settings: app.settings)
-            editor.present()
-            guard let window = editor.window, let canvas = findCanvas(in: window.contentView) else { exit(5) }
-            window.layoutIfNeeded()
+    private var menuIconX: CGFloat = 0
 
-            // Annotation positions in capture points (top-left origin). The Settings window sits at x 260 in the capture.
-            let red = RGBA(r: 1, g: 0.23, b: 0.19), yellow = RGBA(r: 1, g: 0.8, b: 0)
-            let strokes: [(Tool, ShapeStyle, [CGPoint])] = [
-                // Highlight the shortcut buttons.
-                (.box, ShapeStyle(stroke: red, lineWidth: 4, fill: RGBA(r: 1, g: 0.8, b: 0, a: 0.25)),
-                 [CGPoint(x: 572, y: 356), CGPoint(x: 724, y: 466)]),
-                // Point at "Capture Area".
-                (.arrow, ShapeStyle(stroke: red, lineWidth: 6, fill: nil),
-                 [CGPoint(x: 70, y: 440), CGPoint(x: 278, y: 382)]),
-                // Ring the PNG / JPG switch.
-                (.circle, ShapeStyle(stroke: yellow, lineWidth: 5, fill: nil),
-                 [CGPoint(x: 462, y: 128), CGPoint(x: 728, y: 178)]),
-                // Scribble under "Shortcuts".
-                (.brush, ShapeStyle(stroke: RGBA(r: 0.2, g: 0.85, b: 0.45), lineWidth: 5, fill: nil),
-                 (0...14).map { k in CGPoint(x: 288 + CGFloat(k) * 5.2, y: 358 + 3.5 * sin(CGFloat(k) / 1.3)) }),
-            ]
-            let r = canvas.imageRect
-            let s = r.width / capture.pointSize.width
-            for (tool, style, points) in strokes {
-                editor.selectTool(tool)
-                canvas.style = style
-                let view = points.map { CGPoint(x: r.minX + $0.x * s, y: r.minY + $0.y * s) }
-                mouse(.leftMouseDown, view[0], canvas)
-                for p in view.dropFirst() { mouse(.leftMouseDragged, p, canvas) }
-                mouse(.leftMouseUp, view.last!, canvas)
-            }
-            editor.selectTool(.arrow)
-            window.displayIfNeeded()
-            let image = windowImage(window)
-            window.orderOut(nil)
-            return image
-        }
+    private func open(_ page: String) async {
+        web.loadFileURL(demoDir.appendingPathComponent("\(page).html"), allowingReadAccessTo: demoDir)
+        await settle()
+        while web.isLoading { await settle() }
+        await settle()
+    }
 
-        private func menuImage() -> NSImage? {
-            let status = StatusMenu(target: app)
-            status.rebuild(hotkeys: app.settings.allHotkeys)
-            guard let menu = status.statusItem.menu else { return nil }
-            var shot: NSImage?
-            let timer = Timer(timeInterval: 0.5, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    if let w = NSApp.windows.first(where: { "\(type(of: $0))".contains("Menu") && $0.isVisible }),
-                       let root = w.contentView?.superview ?? w.contentView {
-                        shot = layerImage(root)
-                    }
-                    menu.cancelTracking()
-                }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            menu.popUp(positioning: nil, at: CGPoint(x: 400, y: 600), in: nil)
-            NSStatusBar.system.removeStatusItem(status.statusItem)
-            return shot
-        }
+    /// The window's frosted backdrop blurs what's behind the window, which a picture of chosen windows can't
+    /// include. So put that same piece of the page inside the window and let the same material blur it there.
+    private func seat(_ window: NSWindow) {
+        guard let content = window.contentView, let frame = content.superview, let backdrop = backdrop(in: content) else { fail("no backdrop") }
+        let behind = NSImageView(frame: frame.bounds)
+        behind.image = NSImage(cgImage: shoot([stage], in: CGRect(origin: topLeft(of: window), size: window.frame.size)), size: window.frame.size)
+        behind.wantsLayer = true
+        behind.layer?.cornerRadius = 16
+        behind.layer?.masksToBounds = true
+        frame.addSubview(behind, positioned: .below, relativeTo: content)
+        backdrop.blendingMode = .withinWindow
+    }
 
-        // MARK: Compositions
+    private func backdrop(in view: NSView) -> NSVisualEffectView? {
+        if let v = view as? NSVisualEffectView, v.blendingMode == .behindWindow { return v }
+        for sub in view.subviews { if let v = backdrop(in: sub) { return v } }
+        return nil
+    }
 
-        private func writeAll() {
-            write(hero(), "hero")
-            write(area(), "area-selection")
-            write(framed(editorShot, padding: 56), "editor")
-            write(framed(settingsShot, padding: 56), "settings")
-            if let menuShot { write(menuScene(menuShot), "menu") }
-            write(previewScene(), "preview")
-        }
+    private func place(_ window: NSWindow, topLeft p: CGPoint) {
+        window.setFrameTopLeftPoint(CGPoint(x: stage.frame.minX + p.x, y: stage.frame.maxY - p.y))
+    }
 
-        /// Everything at a glance: menu bar with SCRN's menu open, the editor, and the preview panel.
-        private func hero() -> NSImage {
-            let size = CGSize(width: 1400, height: 820)
-            return render(size: size) { r in
-                drawWallpaper(in: r)
-                let iconX = drawMenuBar(in: r)
-                let editor = topLeftRect(CGPoint(x: 64, y: 92), self.editorShot.size, in: r)
-                drawWindow(self.editorShot, at: editor)
-                if let menu = self.menuShot {
-                    drawMenu(menu, topLeft: CGPoint(x: iconX - 14, y: 30), in: r)
-                }
-                let p = self.previewShot.size
-                drawWindow(self.previewShot, at: CGRect(x: r.maxX - p.width - 28, y: 28, width: p.width, height: p.height))
-            }
-        }
+    private func topLeft(of window: NSWindow) -> CGPoint {
+        CGPoint(x: window.frame.minX - stage.frame.minX, y: stage.frame.maxY - window.frame.maxY)
+    }
 
-        /// The real area overlay over the desktop scene, mid-drag.
-        private func area() -> NSImage {
-            render(size: sceneSize) { r in
-                self.sceneImage().draw(in: r)
-                let sel = topLeftRect(self.selection.origin, self.selection.size, in: r)
-                let overlay = SelectionOverlay.docView(size: r.size, selection: sel)
-                viewImage(overlay).draw(in: r)
-                let cursor = NSCursor.crosshair
-                let hot = cursor.hotSpot
-                let c = cursor.image.size
-                cursor.image.draw(in: CGRect(x: sel.maxX - hot.x, y: sel.minY - (c.height - hot.y), width: c.width, height: c.height))
-            }
-        }
+    /// Gives the window server time to draw the glass.
+    private func settle() async { try? await Task.sleep(for: .milliseconds(900)) }
 
-        private func menuScene(_ menu: NSImage) -> NSImage {
-            let size = CGSize(width: menu.size.width + 180, height: menu.size.height + 80)
-            return render(size: size) { r in
-                drawWallpaper(in: r)
-                drawMenuBar(in: r, compact: true)
-                drawMenu(menu, topLeft: CGPoint(x: r.maxX - menu.size.width - 12, y: 30), in: r)
-            }
-        }
+    private func fail(_ message: String) -> Never {
+        fputs("doc-screenshots: \(message)\n", stderr)
+        exit(1)
+    }
 
-        private func previewScene() -> NSImage {
-            let p = previewShot.size
-            let size = CGSize(width: p.width + 120, height: p.height + 90)
-            return render(size: size) { r in
-                drawWallpaper(in: r)
-                drawWindow(self.previewShot, at: CGRect(x: r.maxX - p.width - 28, y: 28, width: p.width, height: p.height))
+    // MARK: Capturing our own windows
+
+    private typealias CreateImage = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+
+    /// `windows` go from back to front. `rect` is on the stage, in points from its top left.
+    private func shoot(_ windows: [NSWindow], in rect: CGRect) -> CGImage {
+        // Swift hides this call in favour of ScreenCaptureKit, which would ask for Screen Recording permission
+        // even for our own windows.
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { fail("window capture is unavailable") }
+        let create = unsafeBitCast(symbol, to: CreateImage.self)
+        let origin = CGPoint(x: stage.frame.minX + rect.minX, y: NSScreen.screens[0].frame.height - stage.frame.maxY + rect.minY)
+        var ids: [UnsafeRawPointer?] = windows.reversed().map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
+        let list = CFArrayCreate(nil, &ids, ids.count, nil)!
+        let bestResolution: UInt32 = 1 << 3
+        guard let image = create(CGRect(origin: origin, size: rect.size), list, bestResolution)?.takeRetainedValue() else { fail("capture failed") }
+        return image
+    }
+
+    private func shoot(_ windows: [NSWindow], around window: NSWindow, padding: CGFloat) -> CGImage {
+        let rect = CGRect(origin: topLeft(of: window), size: window.frame.size).insetBy(dx: -padding, dy: -padding)
+        return shoot(windows, in: rect.intersection(CGRect(origin: .zero, size: size)))
+    }
+
+    /// Opens the real menu and calls `body` with its windows while it's showing.
+    private func shootMenu(_ body: @escaping (_ windows: [NSWindow], _ menu: NSWindow) -> Void) {
+        let status = StatusMenu(target: app)
+        status.rebuild(hotkeys: app.settings.allHotkeys)
+        guard let menu = status.statusItem.menu else { fail("no menu") }
+        let before = Set(NSApp.windows.map(\.windowNumber))
+        let timer = Timer(timeInterval: 1, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                let new = NSApp.windows.filter { $0.isVisible && !before.contains($0.windowNumber) && $0.frame.width > 100 }
+                if let main = new.first(where: { "\(type(of: $0))".contains("Menu") }) { body(new, main) }
+                menu.cancelTracking()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        menu.popUp(positioning: nil, at: CGPoint(x: stage.frame.minX + menuIconX - 14, y: stage.frame.maxY - 30), in: nil)
+        NSStatusBar.system.removeStatusItem(status.statusItem)
+    }
 
-        private func framed(_ image: NSImage, padding: CGFloat) -> NSImage {
-            let size = CGSize(width: image.size.width + padding * 2, height: image.size.height + padding * 2)
-            return render(size: size) { r in
-                drawWallpaper(in: r)
-                drawWindow(image, at: CGRect(x: padding, y: padding, width: image.size.width, height: image.size.height))
-            }
-        }
+    // MARK: Content
 
-        private func write(_ image: NSImage, _ name: String) {
-            guard let rep = image.representations.first as? NSBitmapImageRep,
-                  let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { return }
-            let url = outDir.appendingPathComponent("\(name).jpg")
-            try? data.write(to: url)
-            print("wrote \(url.lastPathComponent) \(rep.pixelsWide)x\(rep.pixelsHigh)")
+    /// Where an element of the page is in the captured area.
+    private func element(_ id: String) async -> CGRect {
+        let script = "(() => { const r = document.getElementById('\(id)').getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })()"
+        guard let v = try? await web.evaluateJavaScript(script) as? [Double], v.count == 4 else { fail("no element \(id)") }
+        return CGRect(x: v[0], y: v[1], width: v[2], height: v[3]).offsetBy(dx: -selection.minX, dy: -selection.minY)
+    }
+
+    /// Marks up the article with real mouse events.
+    private func annotate(_ editor: EditorWindowController) async {
+        let title = await element("blinks"), times = await element("times"), tern = await element("tern")
+        let canvas = editor.canvas
+        editor.window?.layoutIfNeeded()
+        let r = canvas.imageRect, s = r.width / canvas.imagePointSize.width
+        func drag(_ points: [CGPoint]) {
+            let p = points.map { CGPoint(x: r.minX + $0.x * s, y: r.minY + $0.y * s) }
+            mouse(.leftMouseDown, p[0], canvas)
+            for q in p.dropFirst() { mouse(.leftMouseDragged, q, canvas) }
+            mouse(.leftMouseUp, p.last!, canvas)
         }
+        func draw(_ tool: Tool, _ color: RGBA, _ width: CGFloat, fill: RGBA? = nil, _ points: [CGPoint]) {
+            editor.selectTool(tool)
+            canvas.style = ShapeStyle(stroke: color, lineWidth: width, fill: fill)
+            drag(points)
+        }
+        let red = RGBA(r: 1, g: 0.23, b: 0.19), blue = RGBA(r: 0, g: 0.48, b: 1), orange = RGBA(r: 1, g: 0.58, b: 0)
+        draw(.brush, orange, 6, (0...30).map { k in
+            CGPoint(x: title.minX + title.width * CGFloat(k) / 30, y: title.maxY + 1 + 4 * sin(CGFloat(k) / 2))
+        })
+        draw(.circle, blue, 4, [CGPoint(x: times.minX - 16, y: times.minY - 8), CGPoint(x: times.maxX + 16, y: times.maxY + 8)])
+        draw(.arrow, red, 7, [CGPoint(x: tern.maxX - 60, y: tern.minY - 96), CGPoint(x: tern.maxX - 210, y: tern.minY - 10)])
+        draw(.box, red, 4, fill: RGBA(r: 1, g: 0.8, b: 0, a: 0.3), [CGPoint(x: tern.minX - 2, y: tern.minY), CGPoint(x: tern.maxX + 2, y: tern.maxY)])
+        editor.toolbar.picker.finishAnimation()
+        drag([CGPoint(x: tern.midX, y: tern.midY)]) // select the box
+    }
+
+    private func withCrosshair(_ image: CGImage) -> CGImage {
+        render(size: size) { r in
+            NSImage(cgImage: image, size: r.size).draw(in: r)
+            let cursor = NSCursor.crosshair, c = cursor.image.size
+            let corner = CGPoint(x: self.selection.maxX, y: r.height - self.selection.maxY)
+            cursor.image.draw(in: CGRect(x: corner.x - cursor.hotSpot.x, y: corner.y - (c.height - cursor.hotSpot.y), width: c.width, height: c.height))
+        }.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+    }
+
+    private func write(_ image: CGImage, _ name: String) {
+        let rep = NSBitmapImageRep(cgImage: image)
+        let url = outDir.appendingPathComponent("\(name).jpg")
+        guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9]), (try? data.write(to: url)) != nil else { fail("couldn't write \(name)") }
+        print("wrote \(url.lastPathComponent) \(image.width)x\(image.height)")
     }
 }
 
@@ -240,59 +278,6 @@ enum DocScreenshots {
     let image = NSImage(size: size)
     image.addRepresentation(rep)
     return image
-}
-
-private extension NSImage {
-    var cgImage: CGImage? { cgImage(forProposedRect: nil, context: nil, hints: nil) }
-}
-
-/// Converts a top-left-origin position to a bottom-left-origin rect inside `r`.
-private func topLeftRect(_ topLeft: CGPoint, _ size: CGSize, in r: CGRect) -> CGRect {
-    CGRect(x: topLeft.x, y: r.height - topLeft.y - size.height, width: size.width, height: size.height)
-}
-
-/// A soft pink / purple / blue wallpaper that matches the app icon.
-private func drawWallpaper(in r: CGRect) {
-    NSColor(srgbRed: 0.10, green: 0.06, blue: 0.20, alpha: 1).setFill()
-    r.fill()
-    let blobs: [(NSColor, CGFloat, CGFloat, CGFloat)] = [
-        (NSColor(srgbRed: 0.98, green: 0.33, blue: 0.62, alpha: 0.95), 0.08, 0.10, 0.85),
-        (NSColor(srgbRed: 0.52, green: 0.36, blue: 1.00, alpha: 0.95), 0.62, 0.95, 0.80),
-        (NSColor(srgbRed: 0.20, green: 0.62, blue: 1.00, alpha: 0.80), 1.00, 0.20, 0.70),
-        (NSColor(srgbRed: 1.00, green: 0.62, blue: 0.38, alpha: 0.55), 0.38, -0.10, 0.50),
-    ]
-    let d = max(r.width, r.height)
-    for (color, fx, fy, fr) in blobs {
-        let c = CGPoint(x: r.minX + r.width * fx, y: r.minY + r.height * fy)
-        NSGradient(colors: [color, color.withAlphaComponent(0)])?
-            .draw(fromCenter: c, radius: 0, toCenter: c, radius: d * fr, options: [])
-    }
-}
-
-/// Draws a window snapshot with rounded corners, a hairline edge and a soft shadow.
-private func drawWindow(_ image: NSImage, at rect: CGRect, radius: CGFloat = 12) {
-    let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-    NSGraphicsContext.saveGraphicsState()
-    let shadow = NSShadow()
-    shadow.shadowColor = NSColor.black.withAlphaComponent(0.5)
-    shadow.shadowBlurRadius = 34
-    shadow.shadowOffset = CGSize(width: 0, height: -14)
-    shadow.set()
-    NSColor.black.setFill()
-    path.fill()
-    NSGraphicsContext.restoreGraphicsState()
-
-    NSGraphicsContext.saveGraphicsState()
-    path.addClip()
-    NSColor(white: 0.16, alpha: 1).setFill()
-    rect.fill()
-    image.draw(in: rect)
-    NSGraphicsContext.restoreGraphicsState()
-
-    NSColor.white.withAlphaComponent(0.14).setStroke()
-    let edge = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
-    edge.lineWidth = 1
-    edge.stroke()
 }
 
 /// A translucent menu bar along the top with SCRN's icon highlighted. Returns the icon's left x.
@@ -333,65 +318,6 @@ private func drawMenuBar(in r: CGRect, compact: Bool = false) -> CGFloat {
         _ = symbol("battery.100percent")
     }
     return symbol("camera.viewfinder", highlighted: true)
-}
-
-/// The menu's real content on a menu-like rounded background.
-private func drawMenu(_ menu: NSImage, topLeft: CGPoint, in r: CGRect) {
-    let rect = topLeftRect(topLeft, menu.size, in: r)
-    let path = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
-    NSGraphicsContext.saveGraphicsState()
-    let shadow = NSShadow()
-    shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
-    shadow.shadowBlurRadius = 24
-    shadow.shadowOffset = CGSize(width: 0, height: -8)
-    shadow.set()
-    NSColor(srgbRed: 0.17, green: 0.15, blue: 0.21, alpha: 0.94).setFill()
-    path.fill()
-    NSGraphicsContext.restoreGraphicsState()
-    NSColor.white.withAlphaComponent(0.16).setStroke()
-    path.lineWidth = 1
-    path.stroke()
-    NSGraphicsContext.saveGraphicsState()
-    path.addClip()
-    menu.draw(in: rect)
-    NSGraphicsContext.restoreGraphicsState()
-}
-
-// MARK: - Snapshots of live views
-
-/// A window including its title bar (the frame view), at 2x.
-@MainActor private func windowImage(_ window: NSWindow) -> NSImage {
-    viewImage(window.contentView?.superview ?? window.contentView!)
-}
-
-@MainActor private func viewImage(_ view: NSView) -> NSImage {
-    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-    view.cacheDisplay(in: view.bounds, to: rep)
-    let image = NSImage(size: view.bounds.size)
-    image.addRepresentation(rep)
-    return image
-}
-
-/// Renders a view's layer tree (used for the menu, whose content doesn't draw through cacheDisplay).
-/// Drops the top hairline the menu's frame draws.
-@MainActor private func layerImage(_ view: NSView) -> NSImage? {
-    guard let layer = view.layer else { return nil }
-    let size = view.bounds.size
-    let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
-                        bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    ctx.scaleBy(x: scale, y: scale)
-    layer.render(in: ctx)
-    guard let full = ctx.makeImage(),
-          let cropped = full.cropping(to: CGRect(x: 0, y: 2, width: full.width, height: full.height - 2)) else { return nil }
-    return NSImage(cgImage: cropped, size: CGSize(width: size.width, height: size.height - 1))
-}
-
-@MainActor private func findCanvas(in view: NSView?) -> CanvasView? {
-    guard let view else { return nil }
-    if let c = view as? CanvasView { return c }
-    for sub in view.subviews { if let c = findCanvas(in: sub) { return c } }
-    return nil
 }
 
 @MainActor private func mouse(_ type: NSEvent.EventType, _ viewPoint: CGPoint, _ view: NSView) {
